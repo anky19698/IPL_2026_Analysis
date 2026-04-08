@@ -836,3 +836,82 @@ def lookup_matchup(batter: str, bowler: str) -> dict | None:
         "sr": sr, "avg": avg, "matches": matches,
         "seasons": seasons, "innings": innings_list,
     }
+
+
+# ─── Bowler Strengths (all batters a bowler has dismissed) ─────────────────────
+
+def get_bowler_strengths(bowler: str, min_dismissals: int = 2) -> list[dict]:
+    """
+    Return all batters this bowler has dismissed, sorted by dismissals desc.
+    Only includes matchups with at least `min_dismissals`.
+    """
+    bvb = _build_bvb_by_players()
+    sub = bvb[(bvb["bowler"] == bowler) & (bvb["dismissals"] >= min_dismissals)].copy()
+    sub = sub.sort_values(["dismissals", "balls"], ascending=[False, False])
+
+    results = []
+    for _, row in sub.iterrows():
+        results.append({
+            "batter": row["striker"],
+            "balls": int(row["balls"]),
+            "runs": int(row["runs"]),
+            "dismissals": int(row["dismissals"]),
+            "dots": int(row["dots"]),
+            "fours": int(row["fours"]),
+            "sixes": int(row["sixes"]),
+            "sr": float(row["sr"]),
+            "avg": float(row["avg"]) if row["avg"] != float("inf") else 0,
+        })
+    return results
+
+
+# ─── Batter vs Team (aggregated + innings breakdown) ──────────────────────────
+
+def get_batter_vs_team(batter: str, team_code: str) -> dict | None:
+    """
+    Aggregated batting stats for a batter against a specific team,
+    plus per-innings breakdown sorted newest first.
+    """
+    df = load_deliveries()
+    df["bowling_team_code"] = df["bowling_team"].map(_code)
+    sub = df[(df["striker"] == batter) & (df["bowling_team_code"] == team_code)]
+    if sub.empty:
+        return None
+
+    bowlers_wkt = {"bowled", "caught", "caught and bowled", "lbw", "stumped", "hit wicket"}
+    legal = sub[sub["wides"].isna()]
+    balls = len(legal)
+    runs = int(sub["runs_off_bat"].sum())
+    dismissals = int(sub["wicket_type"].isin(bowlers_wkt).sum())
+    dots = int((legal["runs_off_bat"] == 0).sum())
+    fours = int((sub["runs_off_bat"] == 4).sum())
+    sixes = int((sub["runs_off_bat"] == 6).sum())
+    sr = round(runs / balls * 100, 1) if balls else 0.0
+    avg = round(runs / dismissals, 1) if dismissals else 0.0
+    matches = sub["match_id"].nunique()
+
+    innings_list = []
+    for (mid, inn), grp in sub.groupby(["match_id", "innings"]):
+        grp_legal = grp[grp["wides"].isna()]
+        inn_runs = int(grp["runs_off_bat"].sum())
+        inn_balls = len(grp_legal)
+        inn_dis = int(grp["wicket_type"].isin(bowlers_wkt).sum())
+        inn_date = str(grp["start_date"].iloc[0]) if "start_date" in grp.columns else ""
+        inn_venue = str(grp["venue"].iloc[0]) if "venue" in grp.columns else ""
+        inn_fours = int((grp["runs_off_bat"] == 4).sum())
+        inn_sixes = int((grp["runs_off_bat"] == 6).sum())
+        innings_list.append({
+            "match_id": str(mid), "innings": int(inn),
+            "runs": inn_runs, "balls": inn_balls,
+            "dismissed": inn_dis > 0, "date": inn_date,
+            "venue": inn_venue, "fours": inn_fours, "sixes": inn_sixes,
+        })
+    innings_list.sort(key=lambda x: x["date"], reverse=True)
+
+    return {
+        "batter": batter, "team": team_code,
+        "balls": balls, "runs": runs, "dismissals": dismissals,
+        "dots": dots, "fours": fours, "sixes": sixes,
+        "sr": sr, "avg": avg, "matches": matches,
+        "innings": innings_list,
+    }

@@ -14,6 +14,7 @@ from data_builder import (
     build_milestones, get_top_matchups,
     build_batting_records, build_bowling_records,
     get_all_batter_names, get_all_bowler_names, lookup_matchup,
+    get_bowler_strengths, get_batter_vs_team, CURRENT_TEAMS,
 )
 from logos import get_logo_svg
 
@@ -139,7 +140,7 @@ with st.sidebar:
     st.markdown("### 🗂 Navigation")
     page = st.radio(
         "Select Section",
-        ["📅 Upcoming Matches", "🔍 Match Preview", "🏏 Player Matchup", "📊 All Milestones", "🏟 Venue Explorer"],
+        ["📅 Upcoming Matches", "🔍 Match Preview", "🏏 Player Matchup", "🎳 Bowler Strengths", "🏏 Batter vs Team", "📊 All Milestones", "🏟 Venue Explorer"],
         label_visibility="collapsed",
     )
     st.markdown("---")
@@ -684,6 +685,211 @@ elif page == "🏏 Player Matchup":
             st.warning(f"No IPL ball-by-ball data found for **{batter_pick}** vs **{bowler_pick}**.")
     elif batter_pick or bowler_pick:
         st.info("Select both a batter and a bowler to view their matchup.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  PAGE: Bowler Strengths
+# ═══════════════════════════════════════════════════════════════════════════════
+
+elif page == "🎳 Bowler Strengths":
+    st.markdown('<div class="section-header">🎳 Bowler Strengths — Dismissal Record</div>', unsafe_allow_html=True)
+    st.markdown(
+        "<p style='color:#94a3b8; font-size:0.85rem;'>"
+        "Select a bowler to see every batter they've dismissed 2+ times in IPL history. "
+        "Sorted by most dismissals first.</p>",
+        unsafe_allow_html=True,
+    )
+
+    all_bowlers = get_all_bowler_names()
+    bowler_sel = st.selectbox(
+        "🎳 Select Bowler",
+        options=[""] + all_bowlers,
+        index=0,
+        key="bowler_strengths_pick",
+        placeholder="Type to search bowler...",
+    )
+
+    if bowler_sel:
+        strengths = get_bowler_strengths(bowler_sel, min_dismissals=2)
+        if strengths:
+            st.markdown(
+                f"<p style='color:#e2e8f0; font-size:0.95rem; margin:1rem 0 0.5rem;'>"
+                f"<strong style='color:#FFD700;'>{bowler_sel}</strong> has dismissed "
+                f"<strong>{len(strengths)}</strong> batters 2+ times in IPL</p>",
+                unsafe_allow_html=True,
+            )
+
+            if "bowler_show_count" not in st.session_state:
+                st.session_state.bowler_show_count = 10
+
+            display_count = min(st.session_state.bowler_show_count, len(strengths))
+
+            for i, mu in enumerate(strengths[:display_count]):
+                avg_display = f"{mu['avg']:.1f}" if mu['avg'] > 0 else "N/A"
+                st.markdown(f"""
+                <div class="matchup-card">
+                    <div class="matchup-title">
+                        <span style="color:#94a3b8; font-size:0.8rem; margin-right:0.5rem;">#{i+1}</span>
+                        🏏 <span style="color:#FFD700;">{mu['batter']}</span>
+                        &nbsp;—&nbsp;
+                        <span style="color:#ef4444; font-weight:800;">{mu['dismissals']} dismissals</span>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+                sc1, sc2, sc3, sc4, sc5 = st.columns(5)
+                with sc1:
+                    st.markdown(render_hud(mu["balls"], "Balls", "", "#94a3b8"), unsafe_allow_html=True)
+                with sc2:
+                    st.markdown(render_hud(mu["runs"], "Runs", "", "#10b981"), unsafe_allow_html=True)
+                with sc3:
+                    st.markdown(render_hud(mu["dismissals"], "Dismissals", "", "#ef4444"), unsafe_allow_html=True)
+                with sc4:
+                    st.markdown(render_hud(f"{mu['sr']}", "Strike Rate", "", "#3b82f6"), unsafe_allow_html=True)
+                with sc5:
+                    st.markdown(render_hud(mu["dots"], "Dot Balls", "", "#64748b"), unsafe_allow_html=True)
+
+            if display_count < len(strengths):
+                remaining = len(strengths) - display_count
+                if st.button(f"Load More ({remaining} remaining)", key="bowler_load_more"):
+                    st.session_state.bowler_show_count = display_count + 10
+                    st.rerun()
+        else:
+            st.info(f"No batters dismissed 2+ times by **{bowler_sel}** found in IPL data.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  PAGE: Batter vs Team
+# ═══════════════════════════════════════════════════════════════════════════════
+
+elif page == "🏏 Batter vs Team":
+    st.markdown('<div class="section-header">🏏 Batter vs Team — Performance Breakdown</div>', unsafe_allow_html=True)
+    st.markdown(
+        "<p style='color:#94a3b8; font-size:0.85rem;'>"
+        "Select a batter and a team to see aggregated career stats and innings-by-innings breakdown.</p>",
+        unsafe_allow_html=True,
+    )
+
+    all_batters = get_all_batter_names()
+    team_options = [f"{v['short']} — {v['name']}" for v in TEAMS.values()]
+
+    col_bat, col_team = st.columns(2)
+    with col_bat:
+        bvt_batter = st.selectbox(
+            "🏏 Select Batter",
+            options=[""] + all_batters,
+            index=0,
+            key="bvt_batter",
+            placeholder="Type to search batter...",
+        )
+    with col_team:
+        bvt_team_label = st.selectbox(
+            "🏟 Select Opponent Team",
+            options=[""] + team_options,
+            index=0,
+            key="bvt_team",
+            placeholder="Choose team...",
+        )
+
+    if bvt_batter and bvt_team_label:
+        bvt_team_code = bvt_team_label.split(" — ")[0]
+        bvt_team_data = TEAMS.get(bvt_team_code, {})
+        team_color = bvt_team_data.get("primary_color", "#FFD700")
+        team_logo = get_logo_svg(bvt_team_code, 50)
+
+        with st.spinner("Crunching ball-by-ball data..."):
+            bvt = get_batter_vs_team(bvt_batter, bvt_team_code)
+
+        if bvt and bvt["balls"] > 0:
+            st.markdown(f"""
+            <div class="h2h-container" style="margin-top:1rem;">
+                <div style="text-align:center;">
+                    <div style="font-size:1.4rem; font-weight:900; color:#e2e8f0;">
+                        🏏 <span style="color:#FFD700;">{bvt['batter']}</span>
+                        &nbsp;vs&nbsp;
+                        {team_logo} <span style="color:{team_color};">{bvt_team_data.get('name', bvt_team_code)}</span>
+                    </div>
+                    <p style="color:#94a3b8; font-size:0.82rem; margin-top:0.3rem;">
+                        All-Time IPL • {bvt['matches']} match(es)
+                    </p>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            sc1, sc2, sc3, sc4, sc5, sc6 = st.columns(6)
+            with sc1:
+                st.markdown(render_hud(bvt["balls"], "Balls", "", "#94a3b8"), unsafe_allow_html=True)
+            with sc2:
+                st.markdown(render_hud(bvt["runs"], "Runs", "", "#10b981"), unsafe_allow_html=True)
+            with sc3:
+                st.markdown(render_hud(bvt["dismissals"], "Dismissals", "", "#ef4444"), unsafe_allow_html=True)
+            with sc4:
+                st.markdown(render_hud(f"{bvt['sr']}", "Strike Rate", "", "#3b82f6"), unsafe_allow_html=True)
+            with sc5:
+                avg_d = f"{bvt['avg']}" if bvt['avg'] > 0 else "N/A"
+                st.markdown(render_hud(avg_d, "Average", "", "#f59e0b"), unsafe_allow_html=True)
+            with sc6:
+                st.markdown(render_hud(bvt["dots"], "Dot Balls", "", "#64748b"), unsafe_allow_html=True)
+
+            ex1, ex2, ex3 = st.columns(3)
+            with ex1:
+                st.markdown(render_hud(bvt["fours"], "Fours", "", "#10b981"), unsafe_allow_html=True)
+            with ex2:
+                st.markdown(render_hud(bvt["sixes"], "Sixes", "", "#a855f7"), unsafe_allow_html=True)
+            with ex3:
+                dot_pct = round(bvt["dots"] / bvt["balls"] * 100, 1) if bvt["balls"] else 0
+                st.markdown(render_hud(f"{dot_pct}%", "Dot Ball %", "", "#64748b"), unsafe_allow_html=True)
+
+            # Innings breakdown
+            def _fmt_bvt_date(raw):
+                try:
+                    dt = datetime.strptime(str(raw).split(" ")[0], "%Y-%m-%d")
+                    return dt.strftime("%B %d, %Y")
+                except (ValueError, IndexError):
+                    return str(raw)
+
+            innings = bvt.get("innings", [])
+            if innings:
+                st.markdown(
+                    f'<div class="section-header" style="font-size:1.1rem;">📋 Last {min(5, len(innings))} Innings</div>',
+                    unsafe_allow_html=True,
+                )
+
+                def _render_inn_row(inn):
+                    dis_tag = ' <span style="color:#ef4444; font-weight:800;">OUT</span>' if inn["dismissed"] else ""
+                    inn_sr = round(inn['runs'] / inn['balls'] * 100, 1) if inn['balls'] else 0
+                    display_date = _fmt_bvt_date(inn["date"])
+                    venue = inn.get("venue", "")
+                    extras = []
+                    if inn.get("fours"): extras.append(f"{inn['fours']}×4")
+                    if inn.get("sixes"): extras.append(f"{inn['sixes']}×6")
+                    extras_str = f" ({', '.join(extras)})" if extras else ""
+                    st.markdown(f"""
+                    <div style="display:flex; align-items:center; gap:0.7rem; padding:0.6rem 0.8rem;
+                                background:#0f172a; border-radius:10px; margin-bottom:0.4rem;
+                                border-left: 4px solid {'#ef4444' if inn['dismissed'] else '#10b981'};">
+                        <div style="flex:1;">
+                            <div style="font-size:0.92rem; font-weight:700; color:#e2e8f0;">
+                                {inn['runs']} off {inn['balls']} balls{extras_str}{dis_tag}
+                            </div>
+                            <div style="font-size:0.72rem; color:#94a3b8;">
+                                SR: {inn_sr} &nbsp;•&nbsp; 📅 {display_date} &nbsp;•&nbsp; 🏟 {venue}
+                            </div>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                for inn in innings[:5]:
+                    _render_inn_row(inn)
+
+                if len(innings) > 5:
+                    with st.expander(f"📋 View All {len(innings)} Innings", expanded=False):
+                        for inn in innings[5:]:
+                            _render_inn_row(inn)
+        else:
+            st.warning(f"No IPL data found for **{bvt_batter}** vs **{bvt_team_data.get('name', bvt_team_code)}**.")
+    elif bvt_batter or bvt_team_label:
+        st.info("Select both a batter and a team to view the breakdown.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
